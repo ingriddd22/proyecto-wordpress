@@ -57,3 +57,29 @@
 | **Estándar** | Especificación de Harvard | RFC 4287 del IETF | Validado correctamente en W3C Feed Validator |
 
 * **Configuración e integración:** Limitado el feed a `5` elementos con `extracto` (`posts_per_rss=5`, `rss_use_excerpt=1`), validado en W3C (`This is a valid RSS feed`), añadido el icono RSS (`/feed/`) en el pie, el enlace de suscripción a Eventos (`/category/eventos/feed/`) y creada la página *Noticias del sector* consumiendo el feed oficial de WordPress y el de mi pareja.
+
+## Práctica 5. Actualizaciones controladas e informes de acceso
+
+### 7. Actualización controlada por capas
+| Capa / Componente | Versión antes | Versión después | Método utilizado |
+| :--- | :--- | :--- | :--- |
+| **Imagen PHP / WordPress** | `wordpress:6.4-php8.3-fpm` (PHP 8.3.4) | `wordpress:7.1-php8.4-fpm` (PHP 8.4.28) | Cambio de etiqueta en `docker-compose.yml` y recreación con `docker compose up -d` |
+| **Núcleo de WordPress** | `7.1.4` | `7.1.5` | `./wp core update --minor`, `update-db` y `verify-checksums` |
+| **Plugin: Contact Form 7** | `6.2.4` (tras prueba) / `6.2.5` | `6.2.6` | `./wp plugin update --all` |
+| **Plugin: GDPR Cookie Compliance** | `5.3.1` | `5.3.2` | `./wp plugin update --all` |
+| **Plugin: Limit Login Attempts** | `3.4.4` | `3.4.10` | `./wp plugin update --all` |
+| **Plugin: Simple History** | `5.36.0` | `5.37.1` | `./wp plugin update --all` |
+
+* **Procedimiento reversible:** Antes de actualizar se realizó una copia completa con `./scripts/backup.sh` y se creó la rama aislada `ra3-actualizacion` en Git. Tras verificar la web, el formulario de contacto y los checksums del núcleo, se fusionó en `ra3-admin`.
+* **¿Por qué actualizar la imagen Docker no actualiza el núcleo de WordPress?** Porque la imagen oficial solo copia los archivos del núcleo de WordPress al directorio `/var/www/html` cuando el volumen persistente está vacío. Como nuestro volumen ya contiene la instalación existente para conservar temas, plugins y subidas, actualizar la etiqueta del contenedor renueva el intérprete PHP (de 8.3 a 8.4) y sus extensiones, pero el código de WordPress del volumen debe actualizarse explícitamente mediante WP-CLI (`./wp core update`).
+
+### 8. Informes de acceso (Nginx + GoAccess vs Simple History)
+* **Resumen obtenido con `scripts/informe-accesos.sh`:**
+  * **Peticiones totales registradas:** `2017` (desde `172.22.0.1` en entorno local Docker).
+  * **Códigos de respuesta principales:** `1354` (`200 OK`), `562` (`304 Not Modified`), `34` (`302 Found`), `23` (`404 Not Found` por rutas inexistentes como `/no-existe` o `/?p=29`) y `17` (`301 Moved Permanently`).
+  * **URL más solicitadas:** `/wp-admin/admin-ajax.php` (`287`), `/favicon.ico/` (`33`), `/` (`25`) y `/wp-login.php` (`10`).
+  * **Intentos de acceso al panel (`POST /wp-login.php`):** `9` peticiones registradas.
+  * **Informe gráfico:** Generado con el contenedor desechable `allinurl/goaccess` en `informes/accesos_20261202-1536.html`.
+* **Comparativa entre registros (Nginx vs Simple History):**
+  * **Log de Nginx (`access.log` / GoAccess):** Opera a nivel de servidor web HTTP. Registra cada petición técnica (IP de origen, fecha, método `GET`/`POST`, ruta solicitada, código de estado HTTP `200`/`302`/`404`, bytes transferidos y *User-Agent*), incluyendo ataques o errores `404` antes de llegar a PHP, pero desconoce qué usuario autenticado de WordPress realizó la acción.
+  * **Simple History (WordPress):** Opera a nivel de aplicación. Registra la auditoría interna asociada a cada cuenta de usuario de WordPress (quién inició sesión o falló indicando el nombre de usuario probado, qué entradas se editaron o qué plugins pasaron de una versión a otra, como `Contact Form 7` de `6.2.4` a `6.2.6`). Combinar ambos ofrece trazabilidad completa de infraestructura y aplicación.
